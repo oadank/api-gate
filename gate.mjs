@@ -42,6 +42,14 @@ const RE_NET_CMD = /(?:^|[;&|])\s*(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-
 const RE_LARK_CLI = /(?:^|[;&|])\s*(?:(?:npx|pnpm|yarn|bunx)\s+)?(?:\S*[\\/])?lark-cli\b/i
 const RE_LARK_SEND_TOOL = /^lark_(send|reply)/i
 
+// REA 逆向域（2026-10-15 加，与 DSH 插件 v0.5 同源）：mcp__rea__* 工具 + CLI 直跑 rea 命令都拦；
+// 解除 = 调 skill("reverse-engineer-anything") 或 openmem 查询含 rea/逆向关键词。
+const REA_TOOL = /^mcp__rea__/
+const REA_SKILL_TOOL = /^skill$/i
+const REA_SKILL_NAME = /reverse-engineer-anything/i
+const REA_KW = /\brea\b|逆向|反编译|reverse[- ]?engineer|mcp__rea/i
+const REA_CLI = /(?:^|[;&|])\s*(?:npx\s+-y\s+)?rea(?:-agents)?(?:@[\w.]+)?\s/i
+
 const DOMAINS = [
   {
     id: 'github',
@@ -61,6 +69,14 @@ const DOMAINS = [
     keywords: /飞书|lark|feishu|消息|群|chat|bot/i,
     cmdHit: (cmd) => RE_LARK_CLI.test(cmd),
     toolHit: (toolName) => RE_LARK_SEND_TOOL.test(toolName),
+  },
+  {
+    id: 'rea',
+    label: 'REA 逆向',
+    preset: 'reverse-engineer-anything 技能',
+    keywords: REA_KW,
+    cmdHit: (cmd) => REA_CLI.test(cmd) || REA_TOOL.test(cmd),
+    toolHit: (toolName) => REA_TOOL.test(toolName),
   },
 ]
 
@@ -88,6 +104,14 @@ function saveState(session, state) {
 }
 
 function reasonFor(domain) {
+  if (domain.id === 'rea') {
+    return [
+      ` 拦下：这是 REA 逆向操作，但本会话你还没领过官方调查技能就动手了。`,
+      `先调技能（拿到调查流程后再重试本次操作）：`,
+      `  skill(name="reverse-engineer-anything")`,
+      `（本会话这个闸门只拦一次；看拦了什么：%TEMP%/api-gate-calls.log）`,
+    ].join('\n')
+  }
   return [
     ` 拦下：这是${domain.label}操作，但本会话你还没查过对应的通道/规范就动手了。`,
     '先查规范（取到内容后再重试本次操作）：',
@@ -134,6 +158,14 @@ function handle(payload) {
     for (const d of DOMAINS) {
       if (d.keywords.test(text)) passed.add(d.id)
     }
+    state.passed = [...passed]
+    saveState(session, state)
+    return null
+  }
+
+  // ①′ skill 工具领官方技能 → 领了 reverse-engineer-anything 解除 rea 域
+  if (REA_SKILL_TOOL.test(toolName)) {
+    if (REA_SKILL_NAME.test(commandOf(toolName, payload.tool_input))) passed.add('rea')
     state.passed = [...passed]
     saveState(session, state)
     return null
